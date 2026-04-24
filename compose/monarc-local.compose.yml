@@ -1,0 +1,81 @@
+services:
+  fodb:
+    image: mariadb:10.11
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DBPASSWORD_ADMIN:-root}
+      MYSQL_DATABASE: ${DBNAME_COMMON:-monarc_common}
+      MYSQL_USER: ${DBUSER_MONARC:-sqlmonarcuser}
+      MYSQL_PASSWORD: ${DBPASSWORD_MONARC:-sqlmonarcuser}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_general_ci
+      - --bind-address=0.0.0.0
+      - --sql-mode=ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION
+    volumes:
+      - ${MONARC_DATA_DIR}/mariadb:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${DBPASSWORD_ADMIN:-root}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${STATS_DB_USER:-sqlmonarcuser}
+      POSTGRES_PASSWORD: ${STATS_DB_PASSWORD:-sqlmonarcuser}
+      POSTGRES_DB: ${STATS_DB_NAME:-statsservice}
+    volumes:
+      - ${MONARC_DATA_DIR}/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${STATS_DB_USER:-sqlmonarcuser} -d ${STATS_DB_NAME:-statsservice}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  monarc-frontoffice:
+    image: ${MONARC_FO_IMAGE:-ghcr.io/monarc-project/monarcappfo}:${MONARC_FO_VERSION:-latest}
+    entrypoint: ["/usr/local/bin/docker-entrypoint-monarc-local.sh"]
+    command: ["apachectl", "-D", "FOREGROUND"]
+    restart: unless-stopped
+    depends_on:
+      fodb:
+        condition: service_healthy
+      stats-service:
+        condition: service_started
+    environment:
+      DBHOST: ${DBHOST:-fodb}
+      DBNAME_COMMON: ${DBNAME_COMMON:-monarc_common}
+      DBNAME_CLI: ${DBNAME_CLI:-monarc_cli}
+      DBUSER_MONARC: ${DBUSER_MONARC:-sqlmonarcuser}
+      DBPASSWORD_MONARC: ${DBPASSWORD_MONARC:-sqlmonarcuser}
+      DBPASSWORD_ADMIN: ${DBPASSWORD_ADMIN:-root}
+      USE_BO_COMMON: ${USE_BO_COMMON:-0}
+      STATS_API_KEY: ${STATS_API_KEY:-}
+      APP_ENV: production
+    volumes:
+      - ${MONARC_DATA_DIR}/app:/var/lib/monarc
+      - ./docker-entrypoint-monarc-local.sh:/usr/local/bin/docker-entrypoint-monarc-local.sh:ro
+    ports:
+      - ${MONARC_PORT:-8443}:80
+
+  stats-service:
+    image: ${MONARC_STATS_IMAGE:-ghcr.io/monarc-project/monarcappfo-stats}:${MONARC_STATS_VERSION:-latest}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      STATS_HOST: 0.0.0.0
+      STATS_PORT: 5005
+      STATS_DB_HOST: postgres
+      STATS_DB_NAME: ${STATS_DB_NAME:-statsservice}
+      STATS_DB_USER: ${STATS_DB_USER:-sqlmonarcuser}
+      STATS_DB_PASSWORD: ${STATS_DB_PASSWORD:-sqlmonarcuser}
+      STATS_SECRET_KEY: ${STATS_SECRET_KEY:-changeme_generate_random_secret_key_for_production}
+    volumes:
+      - ${MONARC_DATA_DIR}/stats:/var/www/stats-service
+    ports:
+      - ${MONARC_STATS_PORT:-5005}:5005

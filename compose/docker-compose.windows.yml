@@ -1,0 +1,28 @@
+# Windows overlay — automatically merged by monarc-local on Windows.
+#
+# Replaces the bind-mount volumes for MariaDB and PostgreSQL with Docker named
+# volumes so that InnoDB tablespace files live inside the WSL2 / Docker Desktop
+# virtual disk rather than on the Windows NTFS filesystem.
+#
+# Bind-mounting /var/lib/mysql onto NTFS via Docker Desktop causes InnoDB
+# tablespace corruption (errno 194 "Tablespace is missing for a table") when
+# DDL operations such as table renames run during migrations.  Named volumes
+# are stored on the Linux ext4 layer and avoid this class of issue entirely.
+#
+# The monarc-frontoffice app volume and the stats-service volume are kept as
+# bind mounts because they only hold plain files and are not affected.
+
+services:
+  fodb:
+    volumes:
+      - monarc-mariadb:/var/lib/mysql
+
+  postgres:
+    volumes:
+      - monarc-postgres:/var/lib/postgresql/data
+
+volumes:
+  monarc-mariadb:
+    name: monarc-local_mariadb
+  monarc-postgres:
+    name: monarc-local_postgres
